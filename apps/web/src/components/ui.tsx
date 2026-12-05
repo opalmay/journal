@@ -31,10 +31,13 @@ export function Chip({
   children,
   onClick,
   active = false,
+  title,
 }: {
   children: ReactNode;
   onClick?: () => void;
   active?: boolean;
+  /** Hover text, for a chip whose label is too short to explain itself. */
+  title?: string;
 }) {
   const base =
     "rounded-full px-2 py-0.5 text-xs font-medium transition-colors whitespace-nowrap";
@@ -42,11 +45,13 @@ export function Chip({
     ? "bg-mauve/20 text-mauve ring-1 ring-mauve/40"
     : "bg-surface1/60 text-subtext0 hover:text-text";
   return onClick ? (
-    <button type="button" onClick={onClick} className={`${base} ${tone}`}>
+    <button type="button" onClick={onClick} title={title} className={`${base} ${tone}`}>
       {children}
     </button>
   ) : (
-    <span className={`${base} ${tone}`}>{children}</span>
+    <span title={title} className={`${base} ${tone}`}>
+      {children}
+    </span>
   );
 }
 

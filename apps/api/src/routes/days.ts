@@ -64,7 +64,8 @@ export async function registerDayRoutes(app: FastifyInstance): Promise<void> {
     if (!config.aiEnabled && !app.worker) {
       return reply.code(503).send({ error: "ai_disabled" });
     }
-    enqueueDaySummary(db, date, 0);
+    // Forced: an explicit tap runs both halves whatever the AI switches say.
+    enqueueDaySummary(db, date, 0, true);
     void app.worker?.tick();
     return { queued: true };
   });

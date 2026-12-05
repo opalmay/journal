@@ -25,7 +25,15 @@ export async function registerSettingsRoutes(app: FastifyInstance): Promise<void
   });
 
   app.patch("/api/settings", async (request) => {
-    const patch = z.object({ trackCycle: z.boolean().optional() }).strict().parse(request.body);
+    const patch = z
+      .object({
+        trackCycle: z.boolean().optional(),
+        aiEntryTitles: z.boolean().optional(),
+        aiDaySummaries: z.boolean().optional(),
+        aiAutoMetrics: z.boolean().optional(),
+      })
+      .strict()
+      .parse(request.body);
     return repo.updatePreferences(app.db, patch);
   });
 }

@@ -1,5 +1,6 @@
 import type { Db } from "../db/index.js";
 import { randomUUID } from "../ids.js";
+import { getPreferences } from "../db/repo.js";
 
 export type JobKind = "record_title" | "day_summary";
 
@@ -10,6 +11,8 @@ export interface JobRow {
   status: "pending" | "running" | "done" | "failed";
   run_after: number;
   attempts: number;
+  /** 1 when the author asked for this run by hand; the switches don't apply. */
+  force: number;
   last_error: string | null;
   created_at: number;
   updated_at: number;
@@ -23,23 +26,49 @@ export const DAY_SUMMARY_DEBOUNCE_MS = 5 * 60_000;
  * Queues a job, coalescing with any job already live for the same target.
  * A conflicting job that is mid-flight is pushed back to `pending`, which the
  * worker's conditional completion update respects — so the newer data wins.
+ *
+ * `force` survives that coalescing: asking for a summary by hand and then
+ * editing an entry on the same day inside the debounce window must not quietly
+ * cancel the run that was asked for.
  */
-export function enqueue(db: Db, kind: JobKind, targetId: string, delayMs = 0): void {
+export function enqueue(
+  db: Db,
+  kind: JobKind,
+  targetId: string,
+  delayMs = 0,
+  force = false,
+): void {
   const now = Date.now();
   db.prepare(
-    `INSERT INTO ai_jobs (id, kind, target_id, status, run_after, attempts, created_at, updated_at)
-     VALUES (?, ?, ?, 'pending', ?, 0, ?, ?)
+    `INSERT INTO ai_jobs (id, kind, target_id, status, run_after, attempts, force, created_at, updated_at)
+     VALUES (?, ?, ?, 'pending', ?, 0, ?, ?, ?)
      ON CONFLICT (kind, target_id) WHERE status IN ('pending', 'running')
-     DO UPDATE SET run_after = excluded.run_after, status = 'pending', updated_at = excluded.updated_at`,
-  ).run(randomUUID(), kind, targetId, now + delayMs, now, now);
+     DO UPDATE SET run_after = excluded.run_after, status = 'pending',
+                   force = max(ai_jobs.force, excluded.force),
+                   updated_at = excluded.updated_at`,
+  ).run(randomUUID(), kind, targetId, now + delayMs, force ? 1 : 0, now, now);
 }
 
-export function enqueueRecordTitle(db: Db, recordId: string): void {
-  enqueue(db, "record_title", recordId);
+/**
+ * The AI switches are checked here rather than at the call sites, so every
+ * automatic trigger — records, the ring webhook, re-homing — inherits them and
+ * only the regenerate routes pass `force`.
+ */
+export function enqueueRecordTitle(db: Db, recordId: string, force = false): void {
+  if (!force && !getPreferences(db).aiEntryTitles) return;
+  enqueue(db, "record_title", recordId, 0, force);
 }
 
-export function enqueueDaySummary(db: Db, date: string, delayMs = DAY_SUMMARY_DEBOUNCE_MS): void {
-  enqueue(db, "day_summary", date, delayMs);
+export function enqueueDaySummary(
+  db: Db,
+  date: string,
+  delayMs = DAY_SUMMARY_DEBOUNCE_MS,
+  force = false,
+): void {
+  // Either day-side feature being on leaves the job something to do.
+  const prefs = getPreferences(db);
+  if (!force && !prefs.aiDaySummaries && !prefs.aiAutoMetrics) return;
+  enqueue(db, "day_summary", date, delayMs, force);
 }
 
 export function claimNextJob(db: Db, now = Date.now()): JobRow | null {

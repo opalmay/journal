@@ -28,9 +28,10 @@ export interface RecordTitleResult {
 export type ExtractedMetrics = Partial<Record<AiField, number | string | null>>;
 
 export interface DaySummaryResult {
-  title: string;
-  summary: string;
-  tags: string[];
+  /** The three are absent when the day's title and summary were not asked for. */
+  title?: string;
+  summary?: string;
+  tags?: string[];
   metrics: ExtractedMetrics;
   /** For each field, the entry numbers (1-based, as in `lines`) it came from. */
   sources: Partial<Record<AiField, number[]>>;
@@ -43,13 +44,16 @@ export interface Summarizer {
 
 export interface DaySummaryInput {
   date: string;
+  /** False asks for the metrics alone, leaving the day's own title and summary. */
+  wantSummary: boolean;
   /** `HH:mm` the journal day starts at, or null when days start at midnight. */
   dayStartsAt: string | null;
   mood: number | null;
   /** One line per record, already in time order: `#n HH:mm — text`. */
   lines: string[];
   existingTags: string[];
-  /** Fields to extract. The user's own values are left out and given as context. */
+  /** Fields to extract; empty asks for no metrics at all. The user's own values
+   * are left out and given as context. */
   extract: AiField[];
   userMetrics: Partial<Record<AiField, number | string>>;
 }
@@ -68,13 +72,39 @@ const ExtractedMetricsSchema = z.object(
   ),
 );
 
-const DaySummarySchema = z.object({
-  title: z.string().min(1).max(120),
-  summary: z.string().min(1).max(4000),
-  tags: z.array(z.string()).max(8),
-  metrics: ExtractedMetricsSchema.default({}),
-  sources: z.record(z.array(z.number().int()).catch([])).catch({}).default({}),
-});
+interface DaySummaryParsed {
+  title?: string;
+  summary?: string;
+  tags?: string[];
+  metrics?: ExtractedMetrics;
+  sources?: Partial<Record<AiField, number[]>>;
+}
+
+/**
+ * Built per call, so only what was asked for is accepted. A blanket-optional
+ * schema would quietly accept a missing title we did ask for and write nothing;
+ * this way the parse fails and the job retries with backoff.
+ */
+function daySummarySchema(
+  wantSummary: boolean,
+  extract: AiField[],
+): z.ZodType<DaySummaryParsed> {
+  return z.object({
+    ...(wantSummary
+      ? {
+          title: z.string().min(1).max(120),
+          summary: z.string().min(1).max(4000),
+          tags: z.array(z.string()).max(8),
+        }
+      : {}),
+    ...(extract.length
+      ? {
+          metrics: ExtractedMetricsSchema.default({}),
+          sources: z.record(z.array(z.number().int()).catch([])).catch({}).default({}),
+        }
+      : {}),
+  }) as unknown as z.ZodType<DaySummaryParsed>;
+}
 
 const RECORD_TITLE_JSON_SCHEMA = {
   type: "object",
@@ -161,34 +191,46 @@ const METRIC_JSON_SCHEMA: Record<AiField, Record<string, unknown>> = {
   ),
 };
 
-function daySummaryJsonSchema(extract: AiField[]): Record<string, unknown> {
+/** Asks for the halves that are switched on, and nothing else. */
+function daySummaryJsonSchema(
+  wantSummary: boolean,
+  extract: AiField[],
+): Record<string, unknown> {
+  const properties: Record<string, unknown> = {};
+  if (wantSummary) {
+    properties.title = {
+      type: "string",
+      description: "At most 8 words naming the day, no trailing period.",
+    };
+    properties.summary = { type: "string", description: "Two to four sentences about the day." };
+    properties.tags = {
+      type: "array",
+      items: { type: "string" },
+      description: "Up to 6 lowercase, hyphenated topic tags.",
+    };
+  }
+  if (extract.length) {
+    properties.metrics = {
+      type: "object",
+      properties: Object.fromEntries(extract.map((f) => [f, METRIC_JSON_SCHEMA[f]])),
+      required: extract,
+      additionalProperties: false,
+    };
+    properties.sources = {
+      type: "object",
+      description: "For each metric that is not null, the #numbers of the entries it came from.",
+      properties: Object.fromEntries(
+        extract.map((f) => [f, { type: "array", items: { type: "integer" } }]),
+      ),
+      required: extract,
+      additionalProperties: false,
+    };
+  }
   return {
     type: "object",
-    properties: {
-      title: { type: "string", description: "At most 8 words naming the day, no trailing period." },
-      summary: { type: "string", description: "Two to four sentences about the day." },
-      tags: {
-        type: "array",
-        items: { type: "string" },
-        description: "Up to 6 lowercase, hyphenated topic tags.",
-      },
-      metrics: {
-        type: "object",
-        properties: Object.fromEntries(extract.map((f) => [f, METRIC_JSON_SCHEMA[f]])),
-        required: extract,
-        additionalProperties: false,
-      },
-      sources: {
-        type: "object",
-        description: "For each metric that is not null, the #numbers of the entries it came from.",
-        properties: Object.fromEntries(
-          extract.map((f) => [f, { type: "array", items: { type: "integer" } }]),
-        ),
-        required: extract,
-        additionalProperties: false,
-      },
-    },
-    required: ["title", "summary", "tags", "metrics", "sources"],
+    properties,
+    // Everything present is required, so half-finished output fails fast.
+    required: Object.keys(properties),
     additionalProperties: false,
   };
 }
@@ -317,9 +359,11 @@ export class ClaudeSummarizer implements Summarizer {
   }
 
   async daySummary(input: DaySummaryInput): Promise<DaySummaryResult> {
+    const wantMetrics = input.extract.length > 0;
     const mood =
       input.mood === null ? "not recorded" : `${input.mood} out of 5 (author's own rating)`;
-    const existing = input.existingTags.length
+    // Tags are only worth listing when tags are being written.
+    const existing = input.wantSummary && input.existingTags.length
       ? `\nTags the author already put on this day: ${input.existingTags.join(", ")}. Do not repeat them.`
       : "";
     const known = Object.entries(input.userMetrics).filter(([field]) => field !== "mood");
@@ -328,27 +372,32 @@ export class ClaudeSummarizer implements Summarizer {
         ` entries marked "after midnight" are its late-night end, not its start.`
       : "";
     const prompt = [
-      `Summarize this journal day: ${input.date}.${window}`,
+      input.wantSummary
+        ? `Summarize this journal day: ${input.date}.${window}`
+        : `Read this journal day and fill in "metrics" from what its entries say: ${input.date}.${window}`,
+      // The author's own values are context for a summary and for extraction alike.
       `Mood: ${mood}.${existing}`,
       ...(known.length
         ? [`Recorded by the author: ${known.map(([f, v]) => `${f} ${v}`).join(", ")}.`]
         : []),
-      "",
-      METRICS_INSTRUCTIONS,
+      ...(wantMetrics ? ["", METRICS_INSTRUCTIONS] : []),
       "",
       "Entries, in order:",
       ...input.lines,
     ].join("\n");
 
-    const result = await this.ask(prompt, daySummaryJsonSchema(input.extract), DaySummarySchema, {
-      model: this.dayModel,
-      effort: "medium",
-      maxTokens: 16_000,
-    });
+    const result = await this.ask(
+      prompt,
+      daySummaryJsonSchema(input.wantSummary, input.extract),
+      daySummarySchema(input.wantSummary, input.extract),
+      { model: this.dayModel, effort: "medium", maxTokens: 16_000 },
+    );
     return {
-      ...result,
-      metrics: result.metrics as ExtractedMetrics,
-      sources: result.sources as Partial<Record<AiField, number[]>>,
+      title: result.title,
+      summary: result.summary,
+      tags: result.tags,
+      metrics: result.metrics ?? {},
+      sources: result.sources ?? {},
     };
   }
 }

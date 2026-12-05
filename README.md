@@ -10,7 +10,8 @@ titles and summaries — and a webhook so a wearable can file entries on its own
   A day does not end at midnight: it runs to `JOURNAL_DAY_START_HOUR` the next
   morning — see below.
 - **Titles** for both are written by Claude in a background job; the app works
-  fully without an API key, titles simply stay empty.
+  fully without an API key, titles simply stay empty. Each AI feature has its
+  own switch in Settings — see below.
 - **The ring webhook** accepts the device's `multipart/form-data` POST and turns
   each delivery into a record, keeping the audio and flagging the source.
 
@@ -46,6 +47,29 @@ app and falls back to `index.html` so client-side routes survive a reload.
 Set `ANTHROPIC_API_KEY` to turn on AI titles and summaries. Without it,
 `/api/settings` reports `aiEnabled: false` and no jobs run.
 
+## Paying for the AI
+
+With a key set, **Settings → AI** has a switch per feature, all on to begin with:
+
+| switch | what it costs |
+|---|---|
+| *entry titles* | one `AI_TITLE_MODEL` call per entry — the cheap one |
+| *day summaries* | the day's title, summary and tags |
+| *auto metrics* | mood, sleep and the rest, read out of the day's entries |
+
+The last two share **one** `AI_DAY_MODEL` call per day, re-run after every edit,
+with every entry of that day as input. So turning **both** of them off is what
+stops that call being made at all — that is where the bill is. Turning only one
+off shrinks what the model is asked to write but still sends the day's entries,
+so it saves much less.
+
+The `↻` buttons ignore the switches: with day summaries off, `↻ Summary` still
+summarizes the day you are looking at, and with entry titles off an entry's `↻`
+still titles it. Off means "stop doing this on its own", not "never".
+
+Turning a switch back on does not go back over old entries — the next edit to a
+day, or a tap of `↻`, brings it up to date.
+
 ## Where a day ends
 
 Days run from `JOURNAL_DAY_START_HOUR` (default `4`, i.e. 04:00 in `JOURNAL_TZ`)
@@ -66,7 +90,8 @@ npm run rehome-records -- --apply  # moves it
 ```
 
 Values you set by hand are never touched; only entries change day, and the AI
-title, summary and extracted metrics of the affected days are queued again.
+title, summary and extracted metrics of the affected days are queued again —
+subject to the switches above, so re-homing never buys work you turned off.
 
 ## Installing it as an app
 
@@ -242,6 +267,7 @@ npm test
 
 Covers day-key derivation across DST, local midnight and the day boundary, the webhook contract
 (audio, no audio, replay, bad token), record and day CRUD, byte-range media
-serving, the AI job queue's debouncing, retries and backoff, and when daily
+serving, the AI job queue's debouncing, retries and backoff, what each AI
+switch stops being asked for, and when daily
 reminders fire, skip and retry, and the MCP endpoint: its OAuth flow (PKCE,
 single-use codes, refresh rotation, revoking) and each tool.

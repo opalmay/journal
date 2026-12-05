@@ -63,7 +63,16 @@ export interface Settings {
   jobs: Record<string, number>;
   connectedApps: { id: string; name: string }[];
   trackCycle: boolean;
+  aiEntryTitles: boolean;
+  aiDaySummaries: boolean;
+  aiAutoMetrics: boolean;
 }
+
+/** The settings that are stored per journal rather than read from the env. */
+export type Prefs = Pick<
+  Settings,
+  "trackCycle" | "aiEntryTitles" | "aiDaySummaries" | "aiAutoMetrics"
+>;
 
 /** The journal's day boundary, falling back to plain UTC days until settings load. */
 export function dayBoundaryOf(settings?: Settings): DayBoundary {
@@ -138,8 +147,8 @@ export const api = {
 
   tags: () => request<{ tags: TagDTO[] }>("/api/tags"),
   settings: () => request<Settings>("/api/settings"),
-  updateSettings: (patch: { trackCycle?: boolean }) =>
-    request<{ trackCycle: boolean }>("/api/settings", {
+  updateSettings: (patch: Partial<Prefs>) =>
+    request<Prefs>("/api/settings", {
       method: "PATCH",
       body: JSON.stringify(patch),
     }),

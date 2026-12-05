@@ -93,7 +93,7 @@ describe("day metrics", () => {
       headers: auth(),
       payload: { trackCycle: true },
     });
-    expect(settings.json()).toEqual({ trackCycle: true });
+    expect(settings.json()).toMatchObject({ trackCycle: true });
     await summarize();
     expect(ctx.summarizer.dayCalls.at(-1)!.extract).toContain("cycleDay");
     expect((await getDay()).metrics.cycleDay).toBe(1);

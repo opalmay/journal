@@ -40,10 +40,11 @@ export class FakeSummarizer implements Summarizer {
       input.extract.map((f) => [f, this.metrics[f] ?? null]),
     ) as ExtractedMetrics;
     const sources = Object.fromEntries(input.extract.map((f) => [f, this.sources[f] ?? []]));
+    // Answers only what it was asked for, as the real summarizer's schema does.
     return {
-      title: "a day",
-      summary: "things happened",
-      tags: ["generated"],
+      ...(input.wantSummary
+        ? { title: "a day", summary: "things happened", tags: ["generated"] }
+        : {}),
       metrics,
       sources,
     };

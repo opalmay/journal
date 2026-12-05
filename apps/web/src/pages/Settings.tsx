@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { formatDayStart } from "@journal/shared";
-import { Button, Card, ErrorNote, Spinner } from "../components/ui.js";
+import { Button, Card, Chip, ErrorNote, Spinner } from "../components/ui.js";
 import { useRevokeApp, useSettings, useUpdateSettings } from "../lib/queries.js";
 import { RemindersCard } from "../components/RemindersCard.js";
 
@@ -15,6 +15,25 @@ function formatBytes(bytes: number): string {
   }
   return `${value.toFixed(1)} ${units[unit]}`;
 }
+
+/**
+ * One switch per AI feature. Entry titles are a cheap model once per entry;
+ * the day summary and the metrics it reads out of the entries share a single
+ * expensive call, so turning both off is what stops that call happening.
+ */
+const AI_TOGGLES = [
+  { key: "aiEntryTitles", label: "entry titles", hint: "A title for each entry. Cheap." },
+  {
+    key: "aiDaySummaries",
+    label: "day summaries",
+    hint: "The day's title, summary and tags.",
+  },
+  {
+    key: "aiAutoMetrics",
+    label: "auto metrics",
+    hint: "Mood, sleep and the rest, read out of the day's entries.",
+  },
+] as const;
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -68,9 +87,20 @@ export function SettingsPage() {
             </>
           )}
         </Row>
-        <Row label="AI summaries">
+        <Row label="AI">
           {settings.aiEnabled ? (
-            <span className="text-green">on</span>
+            <span className="inline-flex flex-wrap justify-end gap-1">
+              {AI_TOGGLES.map(({ key, label, hint }) => (
+                <Chip
+                  key={key}
+                  active={settings[key]}
+                  title={hint}
+                  onClick={() => updateSettings.mutate({ [key]: !settings[key] })}
+                >
+                  {label}
+                </Chip>
+              ))}
+            </span>
           ) : (
             <span className="text-overlay1">off — set ANTHROPIC_API_KEY</span>
           )}

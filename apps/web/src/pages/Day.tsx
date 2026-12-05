@@ -71,7 +71,11 @@ export function DayPage() {
               className="ml-auto"
               onClick={() => regenerate.mutate({ kind: "day", date })}
               disabled={regenerate.isPending || data.recordCount === 0}
-              title="Rewrite the day's title and summary from its entries"
+              title={
+                settings.aiDaySummaries || settings.aiAutoMetrics
+                  ? "Rewrite the day's title and summary from its entries"
+                  : "AI day summaries are off — this runs one on purpose"
+              }
             >
               {regenerate.isPending ? "Queued…" : "↻ Summary"}
             </Button>

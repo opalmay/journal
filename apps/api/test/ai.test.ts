@@ -27,6 +27,10 @@ describe("ai worker", () => {
     ctx.app
       .inject({ method: "POST", url: "/api/records", headers: auth(), payload: { text, timestamp } })
       .then((r) => r.json());
+  const getDay = (date: string) =>
+    ctx.app
+      .inject({ method: "GET", url: `/api/days/${date}`, headers: auth() })
+      .then((r) => r.json());
 
   it("titles a record and summarizes its day", async () => {
     const record = await addRecord("cycled to the lake", Date.parse("2026-09-08T10:00:00Z"));
@@ -141,5 +145,140 @@ describe("ai worker", () => {
       .prepare("SELECT COUNT(*) AS n FROM ai_jobs WHERE status = 'failed'")
       .get() as unknown as { n: number };
     expect(failed.n).toBe(0);
+  });
+
+  describe("feature switches", () => {
+    const NOON = Date.parse("2026-09-08T10:00:00Z");
+    const setPrefs = (payload: Record<string, boolean>) =>
+      ctx.app.inject({ method: "PATCH", url: "/api/settings", headers: auth(), payload });
+    const jobs = (kind: string) =>
+      (
+        ctx.app.db
+          .prepare("SELECT COUNT(*) AS n FROM ai_jobs WHERE kind = ?")
+          .get(kind) as unknown as { n: number }
+      ).n;
+    const dayJob = () =>
+      ctx.app.db.prepare("SELECT * FROM ai_jobs WHERE kind = 'day_summary'").get() as unknown as
+        | { status: string; force: number }
+        | undefined;
+
+    it("does not queue a title when entry titles are off", async () => {
+      await setPrefs({ aiEntryTitles: false });
+      const record = await addRecord("cycled to the lake", NOON);
+      expect(jobs("record_title")).toBe(0);
+
+      enqueueDaySummary(ctx.app.db, record.dayDate, 0);
+      expect(await worker.tick()).toBe(1);
+      expect(ctx.summarizer.recordCalls).toEqual([]);
+      const day = await getDay(record.dayDate);
+      expect(day.records[0].title).toBeNull();
+    });
+
+    it("makes no day call at all when both day switches are off", async () => {
+      await setPrefs({ aiDaySummaries: false, aiAutoMetrics: false });
+      const record = await addRecord("cycled to the lake", NOON);
+
+      // Not even a row: the automatic triggers go through the same helper.
+      expect(jobs("day_summary")).toBe(0);
+      await worker.tick();
+      expect(ctx.summarizer.dayCalls).toEqual([]);
+      expect(jobs("record_title")).toBe(1);
+      const day = await getDay(record.dayDate);
+      expect(day.title).toBeNull();
+      expect(day.metricsMissing).toEqual([]);
+    });
+
+    it("asks for the metrics alone when day summaries are off", async () => {
+      await setPrefs({ aiDaySummaries: false });
+      const record = await addRecord("mood 4", NOON);
+      ctx.summarizer.metrics = { mood: 4 };
+      enqueueDaySummary(ctx.app.db, record.dayDate, 0);
+      await worker.tick();
+
+      const call = ctx.summarizer.dayCalls.at(-1)!;
+      expect(call.wantSummary).toBe(false);
+      expect(call.extract).toContain("mood");
+      const day = await getDay(record.dayDate);
+      expect(day.title).toBeNull();
+      expect(day.summary).toBeNull();
+      expect(day.metrics.mood ?? day.mood).toBe(4);
+    });
+
+    it("asks for the summary alone when auto metrics are off, keeping what was found before", async () => {
+      const record = await addRecord("mood 4", NOON);
+      ctx.summarizer.metrics = { mood: 4 };
+      ctx.summarizer.sources = { mood: [1] };
+      enqueueDaySummary(ctx.app.db, record.dayDate, 0);
+      await worker.tick();
+      const before = await getDay(record.dayDate);
+      expect(before.aiFields).toContain("mood");
+      expect(before.metricSources.mood).toEqual([record.id]);
+
+      await setPrefs({ aiAutoMetrics: false });
+      enqueueDaySummary(ctx.app.db, record.dayDate, 0);
+      await worker.tick();
+
+      expect(ctx.summarizer.dayCalls.at(-1)!.extract).toEqual([]);
+      const day = await getDay(record.dayDate);
+      expect(day.title).toBe("a day");
+      // The earlier extraction is not erased by a run that did not ask for it.
+      expect(day.aiFields).toContain("mood");
+      expect(day.metricSources.mood).toEqual([record.id]);
+      expect(day.metricsMissing).toEqual([]);
+    });
+
+    it("drops a day job queued before the switches were thrown", async () => {
+      const record = await addRecord("cycled to the lake", NOON);
+      enqueueDaySummary(ctx.app.db, record.dayDate, 0);
+      expect(jobs("day_summary")).toBe(1);
+
+      await setPrefs({ aiDaySummaries: false, aiAutoMetrics: false });
+      await worker.tick();
+
+      expect(ctx.summarizer.dayCalls).toEqual([]);
+      // Nothing went wrong, so it is done rather than retried into `failed`.
+      expect(dayJob()!.status).toBe("done");
+    });
+
+    it("runs both halves on demand with every switch off", async () => {
+      await setPrefs({ aiEntryTitles: false, aiDaySummaries: false, aiAutoMetrics: false });
+      const record = await addRecord("mood 4", NOON);
+      ctx.summarizer.metrics = { mood: 4 };
+
+      await ctx.app.inject({
+        method: "POST",
+        url: `/api/days/${record.dayDate}/regenerate`,
+        headers: auth(),
+      });
+      await ctx.app.inject({
+        method: "POST",
+        url: `/api/records/${record.id}/regenerate`,
+        headers: auth(),
+      });
+      expect(dayJob()!.force).toBe(1);
+      await worker.tick();
+
+      const call = ctx.summarizer.dayCalls.at(-1)!;
+      expect(call.wantSummary).toBe(true);
+      expect(call.extract).toContain("mood");
+      const day = await getDay(record.dayDate);
+      expect(day.title).toBe("a day");
+      expect(day.records[0].title).toBe("title for mood 4");
+    });
+
+    it("keeps a forced job forced when an automatic enqueue coalesces onto it", async () => {
+      await setPrefs({ aiDaySummaries: false, aiAutoMetrics: false });
+      const record = await addRecord("mood 4", NOON);
+      await ctx.app.inject({
+        method: "POST",
+        url: `/api/days/${record.dayDate}/regenerate`,
+        headers: auth(),
+      });
+      // A second entry on the same day merges into the live row.
+      await addRecord("and a nap", NOON + 60_000);
+
+      expect(jobs("day_summary")).toBe(1);
+      expect(dayJob()!.force).toBe(1);
+    });
   });
 });

@@ -6,7 +6,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { dateKeyFromTimestamp } from "@journal/shared";
-import { api, dayBoundaryOf, type RecordFilters } from "./api.js";
+import { api, dayBoundaryOf, type RecordFilters, type Settings } from "./api.js";
 
 export const keys = {
   me: ["me"] as const,
@@ -43,12 +43,20 @@ export function useToday() {
   return dateKeyFromTimestamp(Date.now(), dayBoundaryOf(settings));
 }
 
-/** Preferences change what a day shows (the cycle row), so days refetch too. */
+/**
+ * Preferences change what a day shows — the cycle row, and which metrics are
+ * reported missing — so days refetch too. The response carries the preferences
+ * alone, so it is merged into the cached settings rather than replacing them,
+ * which flips the toggle without waiting for the round-trip.
+ */
 export function useUpdateSettings() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: api.updateSettings,
-    onSuccess: () => {
+    onSuccess: (prefs) => {
+      client.setQueryData<Settings>(keys.settings, (old) =>
+        old ? { ...old, ...prefs } : old,
+      );
       void client.invalidateQueries({ queryKey: keys.settings });
       invalidateJournal(client);
     },

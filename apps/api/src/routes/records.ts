@@ -184,7 +184,8 @@ export async function registerRecordRoutes(app: FastifyInstance): Promise<void> 
     const record = repo.getRecord(db, id);
     if (!record) return reply.code(404).send({ error: "not_found" });
     if (!app.worker) return reply.code(503).send({ error: "ai_disabled" });
-    enqueueRecordTitle(db, id);
+    // Forced: an explicit tap titles the entry even with entry titles off.
+    enqueueRecordTitle(db, id, true);
     void app.worker.tick();
     return { queued: true };
   });

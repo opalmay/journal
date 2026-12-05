@@ -165,7 +165,9 @@ function toDayDTO(
     metricSources: Object.fromEntries(
       aiFields.filter((f) => sources[f]?.length).map((f) => [f, sources[f]!]),
     ),
-    metricsMissing: extracted
+    // What the next run will look for, so the list goes quiet when nothing will
+    // look again — without disturbing what an earlier run already found.
+    metricsMissing: extracted && prefs.aiAutoMetrics
       ? asked.filter(
           (f) =>
             !owned.has(f) &&
@@ -803,21 +805,58 @@ export function userMetrics(db: Db, date: string): Partial<Record<AiField, numbe
 
 export interface Preferences {
   trackCycle: boolean;
+  aiEntryTitles: boolean;
+  aiDaySummaries: boolean;
+  aiAutoMetrics: boolean;
 }
 
+interface PreferencesRow {
+  track_cycle: number;
+  ai_entry_titles: number;
+  ai_day_summaries: number;
+  ai_auto_metrics: number;
+}
+
+/**
+ * The row only exists once something has been written, so the defaults live
+ * here as well as in the schema: the AI switches read on, cycle tracking off.
+ */
 export function getPreferences(db: Db): Preferences {
-  const row = db.prepare(`SELECT track_cycle FROM preferences WHERE id = 1`).get() as unknown as
-    | { track_cycle: number }
-    | undefined;
-  return { trackCycle: row?.track_cycle === 1 };
+  const row = db
+    .prepare(
+      `SELECT track_cycle, ai_entry_titles, ai_day_summaries, ai_auto_metrics
+         FROM preferences WHERE id = 1`,
+    )
+    .get() as unknown as PreferencesRow | undefined;
+  return {
+    trackCycle: row?.track_cycle === 1,
+    aiEntryTitles: row ? row.ai_entry_titles === 1 : true,
+    aiDaySummaries: row ? row.ai_day_summaries === 1 : true,
+    aiAutoMetrics: row ? row.ai_auto_metrics === 1 : true,
+  };
 }
 
 export function updatePreferences(db: Db, patch: Partial<Preferences>): Preferences {
   const next = { ...getPreferences(db), ...patch };
+  // Every column is written on every update: an insert that named only the
+  // column being patched would reset the others to their schema defaults.
   db.prepare(
-    `INSERT INTO preferences (id, track_cycle, updated_at) VALUES (1, ?, ?)
-     ON CONFLICT (id) DO UPDATE SET track_cycle = excluded.track_cycle, updated_at = excluded.updated_at`,
-  ).run(next.trackCycle ? 1 : 0, Date.now());
+    `INSERT INTO preferences
+       (id, track_cycle, ai_entry_titles, ai_day_summaries, ai_auto_metrics, updated_at)
+     VALUES (1, ?, ?, ?, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET
+       track_cycle      = excluded.track_cycle,
+       ai_entry_titles  = excluded.ai_entry_titles,
+       ai_day_summaries = excluded.ai_day_summaries,
+       ai_auto_metrics  = excluded.ai_auto_metrics,
+       updated_at       = excluded.updated_at`,
+  ).run(
+    next.trackCycle ? 1 : 0,
+    next.aiEntryTitles ? 1 : 0,
+    next.aiDaySummaries ? 1 : 0,
+    next.aiAutoMetrics ? 1 : 0,
+    Date.now(),
+  );
   return next;
 }
 
