@@ -103,6 +103,7 @@ export function SearchPage() {
               day={dayBoundaryOf(settings)}
               onTagClick={(tag) => setParam("tag", tag)}
               aiEnabled={settings?.aiEnabled}
+              showDate
             />
           ))}
         </div>

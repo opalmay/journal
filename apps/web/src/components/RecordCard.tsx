@@ -1,9 +1,22 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import type { DayBoundary, RecordDTO } from "@journal/shared";
 import { isAfterMidnight, timeOfDay } from "@journal/shared";
 import { Button, Chip, ErrorNote } from "./ui.js";
 import { TagInput } from "./TagInput.js";
 import { useDeleteRecord, useRegenerate, useUpdateRecord } from "../lib/queries.js";
+
+/** Short journal-day label, e.g. "Mon 14 Dec", with the year when it isn't this one. */
+function formatShortDay(date: string): string {
+  const d = new Date(`${date}T12:00:00Z`);
+  return d.toLocaleDateString(undefined, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: d.getUTCFullYear() === new Date().getFullYear() ? undefined : "numeric",
+    timeZone: "UTC",
+  });
+}
 
 function RingBadge() {
   return (
@@ -62,6 +75,7 @@ export function RecordCard({
   onTagClick,
   aiEnabled,
   pickedUp = [],
+  showDate = false,
 }: {
   record: RecordDTO;
   day: DayBoundary;
@@ -69,6 +83,8 @@ export function RecordCard({
   aiEnabled?: boolean;
   /** What the day summary took from this entry, e.g. "slept 7h". */
   pickedUp?: string[];
+  /** Show the entry's journal day, for lists not grouped by day. */
+  showDate?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(record.text);
@@ -87,6 +103,14 @@ export function RecordCard({
   return (
     <article className="group relative rounded-xl border border-surface1 bg-surface0/50 p-4 transition-colors hover:border-surface2">
       <header className="flex flex-wrap items-center gap-2">
+        {showDate && (
+          <Link
+            to={`/day/${record.dayDate}`}
+            className="text-xs font-semibold text-subtext1 hover:text-mauve"
+          >
+            {formatShortDay(record.dayDate)}
+          </Link>
+        )}
         <time
           dateTime={new Date(record.timestamp).toISOString()}
           // Written past midnight, so the clock reads earlier than the entries above it.
