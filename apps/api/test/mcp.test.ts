@@ -162,6 +162,7 @@ describe("OAuth for /mcp", () => {
 
     const list = await rpc(ctx, first.json().access_token, "tools/list");
     expect(list.json().result.tools.map((t: { name: string }) => t.name).sort()).toEqual([
+      "add_entry",
       "get_daily_series",
       "get_entries",
       "search_entries",
@@ -305,5 +306,42 @@ describe("MCP tools", () => {
     const recordTag = await callTool(ctx, token, "search_entries", { query: "walk" });
     expect(recordTag.data.entries).toHaveLength(1);
     expect(recordTag.data.entries[0].tags).toEqual(["walk"]);
+  });
+
+  it("add_entry logs an entry now, marked as from MCP", async () => {
+    const before = Date.now();
+    const { isError, data } = await callTool(ctx, token, "add_entry", {
+      text: "  coffee with Sam  ",
+      tags: ["#Friends"],
+    });
+    expect(isError).toBe(false);
+    expect(data).toMatchObject({ text: "coffee with Sam", tags: ["friends"] });
+
+    const list = await ctx.app.inject({ method: "GET", url: "/api/records", headers: { cookie: ctx.cookie } });
+    const record = list.json().records[0];
+    expect(record).toMatchObject({ source: "mcp", text: "coffee with Sam", tags: ["friends"] });
+    expect(record.timestamp).toBeGreaterThanOrEqual(before);
+    expect(record.timestamp).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("add_entry dates an entry by journal day and clock time", async () => {
+    const evening = await callTool(ctx, token, "add_entry", { text: "read on the balcony", date: "2026-09-09", time: "21:30" });
+    expect(evening.data).toMatchObject({ date: "2026-09-09", time: "21:30" });
+    // Before the 04:00 day start: the small hours after the 9th, read back as written.
+    const late = await callTool(ctx, token, "add_entry", { text: "still awake", date: "2026-09-09", time: "01:15" });
+    expect(late.data).toMatchObject({ date: "2026-09-09", time: "01:15" });
+
+    const { data } = await callTool(ctx, token, "get_entries", { from: "2026-09-09", to: "2026-09-09" });
+    expect(data.days[0].entries.map((e: { time: string; text: string }) => [e.time, e.text])).toEqual([
+      ["21:30", "read on the balcony"],
+      ["01:15", "still awake"],
+    ]);
+  });
+
+  it("add_entry refuses empty text, a date without a time, and the future", async () => {
+    const empty = await rpc(ctx, token, "tools/call", { name: "add_entry", arguments: { text: "   " } });
+    expect(empty.json().result?.isError ?? Boolean(empty.json().error)).toBe(true);
+    expect((await callTool(ctx, token, "add_entry", { text: "x", date: "2026-09-09" })).isError).toBe(true);
+    expect((await callTool(ctx, token, "add_entry", { text: "x", date: "2099-01-01", time: "12:00" })).isError).toBe(true);
   });
 });

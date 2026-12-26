@@ -95,6 +95,41 @@ export function timeOfDay(ms: number, timeZone: string): string {
 /** A wall-clock time of day in the one form the journal uses, 24-hour `HH:MM`. */
 export const CLOCK_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+/** How far the zone's clock runs ahead of UTC at an instant, in milliseconds. */
+function zoneOffsetMs(ms: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(ms));
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((p) => p.type === type)?.value ?? 0);
+  const wall = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second"));
+  return wall - (ms - (ms % 1000));
+}
+
+/**
+ * The timestamp of a wall-clock `HH:MM` on a journal day, the inverse of
+ * `dateKeyFromTimestamp` and `timeOfDay`: a time before the day's start hour
+ * is the small hours after it, on the next calendar date. A time the clocks
+ * skip when they spring forward is read an hour on.
+ */
+export function timestampFromDayTime(date: DateKey, time: string, day: DayBoundary): number {
+  const hour = Number(time.slice(0, 2));
+  const calendarDate = hour < day.startHour ? addDays(date, 1) : date;
+  const [y, m, d] = calendarDate.split("-").map(Number) as [number, number, number];
+  const wall = Date.UTC(y, m - 1, d, hour, Number(time.slice(3, 5)));
+  // Guess with the offset at the wall time read as UTC, then correct once with
+  // the offset at the guess, which settles it across a DST change.
+  const guess = wall - zoneOffsetMs(wall, day.timeZone);
+  return wall - zoneOffsetMs(guess, day.timeZone);
+}
+
 /**
  * A time of day read loosely, as someone types it in a hurry: "22:30",
  * "2230", "22.30" and "7" all come back as `HH:MM`. Null when it cannot be

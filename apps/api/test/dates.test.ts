@@ -8,6 +8,7 @@ import {
   normalizeTag,
   parseClockTime,
   timeOfDay,
+  timestampFromDayTime,
 } from "@journal/shared";
 
 const MIDNIGHT = { timeZone: "Europe/Berlin", startHour: 0 };
@@ -133,5 +134,34 @@ describe("normalizeTag", () => {
     expect(normalizeTag("  #Deep Work ")).toBe("deep-work");
     expect(normalizeTag("Café")).toBe("caf");
     expect(normalizeTag("###")).toBe("");
+  });
+});
+
+describe("timestampFromDayTime", () => {
+  it("reads a clock time on a journal day in the journal's zone", () => {
+    expect(timestampFromDayTime("2026-03-01", "23:30", BERLIN)).toBe(Date.parse("2026-03-01T22:30:00Z"));
+    expect(timestampFromDayTime("2026-07-01", "09:05", BERLIN)).toBe(Date.parse("2026-07-01T07:05:00Z"));
+  });
+
+  it("puts a time before the day start in the small hours after it", () => {
+    const ms = timestampFromDayTime("2026-02-28", "01:30", BERLIN);
+    expect(ms).toBe(Date.parse("2026-03-01T00:30:00Z"));
+    expect(dateKeyFromTimestamp(ms, BERLIN)).toBe("2026-02-28");
+    expect(timestampFromDayTime("2026-02-28", "01:30", MIDNIGHT)).toBe(Date.parse("2026-02-28T00:30:00Z"));
+  });
+
+  it("round-trips across the DST changes", () => {
+    for (const [date, time] of [
+      ["2026-03-28", "23:00"],
+      ["2026-03-29", "05:00"],
+      ["2026-03-28", "03:30"],
+      ["2026-10-24", "23:00"],
+      ["2026-10-25", "12:00"],
+    ] as const) {
+      const ms = timestampFromDayTime(date, time, BERLIN);
+      expect([dateKeyFromTimestamp(ms, BERLIN), timeOfDay(ms, BERLIN.timeZone)]).toEqual([date, time]);
+    }
+    // 02:30 on the spring-forward night does not exist; it reads an hour on.
+    expect(timeOfDay(timestampFromDayTime("2026-03-28", "02:30", BERLIN), "Europe/Berlin")).toBe("03:30");
   });
 });

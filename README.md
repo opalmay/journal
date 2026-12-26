@@ -132,16 +132,17 @@ that retries gets `200 {"deduped": true}` rather than a second record.
 
 ## MCP (claude.ai and other clients)
 
-`POST /mcp` is a read-only MCP server (Streamable HTTP, stateless) with three tools:
+`POST /mcp` is an MCP server (Streamable HTTP, stateless) with three read tools and one that adds:
 
 | tool | returns |
 |---|---|
 | `get_entries(from, to)` | each day's title, summary, note, mood, energy, sleep and tags, with its entries (≤ 92 days) |
 | `get_daily_series(from, to, fields)` | one number per date per field, `null` where nothing was recorded (≤ 366 days) |
 | `search_entries(query, limit?)` | entries matching keywords; `#tag` (or a tag's exact name) also finds tagged days |
+| `add_entry(text, tags?, date?, time?)` | adds an entry, now or at a journal day's `HH:MM`; it shows an *mcp* badge |
 
-It is guarded by OAuth, not by the webhook token: that one can only add entries,
-and lives in the ring's settings. To connect claude.ai, add a custom connector
+It is guarded by OAuth, not by the webhook token: that one can only add ring
+entries, and lives in the ring's settings. To connect claude.ai, add a custom connector
 with the URL `https://your-host/mcp`. Claude registers itself, you sign in with
 the journal password and approve it, and it gets its own tokens (an hour each,
 refreshed for up to 90 days). Settings lists connected apps with a *revoke* link.

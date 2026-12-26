@@ -46,7 +46,7 @@ export const METRIC_FIELDS = Object.keys(DayMetrics.shape) as MetricField[];
 /** Fields the day summary job may fill in: every metric, plus mood. */
 export type AiField = MetricField | "mood";
 
-export const RecordSource = z.enum(["web", "ring", "api"]);
+export const RecordSource = z.enum(["web", "ring", "api", "mcp"]);
 export type RecordSource = z.infer<typeof RecordSource>;
 
 export const MediaKind = z.enum(["audio", "image", "video", "file"]);

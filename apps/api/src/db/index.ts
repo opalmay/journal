@@ -33,21 +33,35 @@ function migrate(db: Db): void {
     .filter((f) => f.endsWith(".sql"))
     .sort();
 
-  for (const file of files) {
-    if (applied.has(file)) continue;
-    const sql = fs.readFileSync(path.join(migrationsDir, file), "utf8");
-    db.exec("BEGIN");
-    try {
-      db.exec(sql);
-      db.prepare("INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)").run(
-        file,
-        Date.now(),
-      );
-      db.exec("COMMIT");
-    } catch (err) {
-      db.exec("ROLLBACK");
-      throw new Error(`Migration ${file} failed: ${(err as Error).message}`);
+  const pending = files.filter((f) => !applied.has(f));
+  if (pending.length === 0) return;
+
+  // Foreign keys stay off while migrating, so a migration can rebuild a table
+  // without dropping the old one cascading into its children; each one is
+  // checked before it commits instead. The pragma is ignored inside a
+  // transaction, hence out here.
+  db.exec("PRAGMA foreign_keys = OFF");
+  try {
+    for (const file of pending) {
+      const sql = fs.readFileSync(path.join(migrationsDir, file), "utf8");
+      db.exec("BEGIN");
+      try {
+        db.exec(sql);
+        if (db.prepare("PRAGMA foreign_key_check").all().length > 0) {
+          throw new Error("it leaves rows pointing at nothing");
+        }
+        db.prepare("INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)").run(
+          file,
+          Date.now(),
+        );
+        db.exec("COMMIT");
+      } catch (err) {
+        db.exec("ROLLBACK");
+        throw new Error(`Migration ${file} failed: ${(err as Error).message}`);
+      }
     }
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON");
   }
 }
 

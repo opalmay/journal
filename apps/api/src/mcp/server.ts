@@ -1,13 +1,25 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { DateKeySchema, addDays, formatDayStart, normalizeTag, timeOfDay } from "@journal/shared";
+import {
+  CLOCK_TIME_RE,
+  DateKeySchema,
+  TagList,
+  addDays,
+  dateKeyFromTimestamp,
+  formatDayStart,
+  normalizeTag,
+  timeOfDay,
+  timestampFromDayTime,
+} from "@journal/shared";
 import type { DayBoundary, DayDTO, RecordDTO } from "@journal/shared";
-import type { Db } from "../db/index.js";
+import { transaction, type Db } from "../db/index.js";
 import * as repo from "../db/repo.js";
+import { enqueueDaySummary, enqueueRecordTitle } from "../ai/jobs.js";
 
-// The journal as seen from an MCP client: three read-only tools, narrow on
-// purpose, so a client asks for what it needs instead of the whole journal.
+// The journal as seen from an MCP client: three read tools, narrow on purpose,
+// so a client asks for what it needs instead of the whole journal, and one
+// that adds an entry. Nothing here edits or deletes.
 
 const ENTRIES_MAX_DAYS = 92;
 const SERIES_MAX_DAYS = 366;
@@ -26,6 +38,9 @@ const SERIES_FIELDS = [
 type SeriesField = (typeof SERIES_FIELDS)[number];
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
+
+/** How far ahead of now an entry may be dated, to allow for clocks a little apart. */
+const FUTURE_SLACK_MS = 5 * 60_000;
 
 function json(value: unknown): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(value) }] };
@@ -191,6 +206,43 @@ export function buildMcpServer(db: Db, day: DayBoundary): McpServer {
         entries,
         ...(isTag ? { days: repo.listDaysWithTag(db, tagName, limit).map(dayOf) } : {}),
       });
+    },
+  );
+
+  server.registerTool(
+    "add_entry",
+    {
+      title: "Add a journal entry",
+      description:
+        "Writes a new entry, with optional tags. Leave out `date` and `time` to log it now; " +
+        "give `time` alone for today, or both to date it earlier. `date` is the journal day " +
+        "and `time` its 24-hour clock time, read the way get_entries shows them.",
+      inputSchema: {
+        text: z.string().trim().min(1).max(50_000),
+        tags: TagList.optional(),
+        date: DateKeySchema.optional(),
+        time: z.string().regex(CLOCK_TIME_RE, "expected HH:MM").optional(),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    async ({ text, tags, date, time }) => {
+      const now = Date.now();
+      if (date && !time) return fail("Give a `time` with the `date`.");
+      const timestamp = time ? timestampFromDayTime(date ?? dateKeyFromTimestamp(now, day), time, day) : now;
+      if (timestamp > now + FUTURE_SLACK_MS) return fail("That time is still to come; entries are for what has happened.");
+
+      const record = transaction(db, () => {
+        const created = repo.createRecord(db, { text, tags: tags ?? [], timestamp, source: "mcp", day });
+        enqueueRecordTitle(db, created.id);
+        enqueueDaySummary(db, created.dayDate);
+        return created;
+      });
+      return json(entryOf(record, timeZone));
     },
   );
 

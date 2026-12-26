@@ -4,7 +4,9 @@ import { randomUUID } from "./ids.js";
 import { secretsMatch } from "./auth.js";
 
 // Storage and token helpers for the OAuth server in routes/oauth.ts. The MCP
-// endpoint is its only resource, and reading the journal its only scope.
+// endpoint is its only resource, with one scope: reading the journal and
+// adding entries to it. The name predates adding, and stays so tokens already
+// issued keep working.
 
 export const OAUTH_SCOPE = "journal:read";
 const CODE_TTL_MS = 60_000;

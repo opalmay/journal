@@ -18,14 +18,22 @@ function formatShortDay(date: string): string {
   });
 }
 
-function RingBadge() {
+/** Where an entry came from, when it was not typed in here. */
+const SOURCE_BADGES: Partial<Record<RecordDTO["source"], { label: string; title: string; color: string }>> = {
+  ring: { label: "ring", title: "Captured by the ring", color: "bg-sapphire/15 text-sapphire" },
+  mcp: { label: "mcp", title: "Added by an MCP client", color: "bg-peach/15 text-peach" },
+};
+
+function SourceBadge({ source }: { source: RecordDTO["source"] }) {
+  const badge = SOURCE_BADGES[source];
+  if (!badge) return null;
   return (
     <span
-      title="Captured by the ring"
-      className="inline-flex items-center gap-1 rounded-full bg-sapphire/15 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-sapphire uppercase"
+      title={badge.title}
+      className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold tracking-wide uppercase ${badge.color}`}
     >
-      <span className="inline-block size-2 rounded-full border-[1.5px] border-sapphire" />
-      ring
+      <span className="inline-block size-2 rounded-full border-[1.5px] border-current" />
+      {badge.label}
     </span>
   );
 }
@@ -119,7 +127,7 @@ export function RecordCard({
         >
           {timeOfDay(record.timestamp, day.timeZone)}
         </time>
-        {record.source === "ring" && <RingBadge />}
+        <SourceBadge source={record.source} />
         {record.title && <h3 className="text-sm font-semibold text-text">{record.title}</h3>}
         <div className="ml-auto flex gap-1 transition-opacity [@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-within:opacity-100">
           {aiEnabled && (

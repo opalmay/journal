@@ -269,7 +269,7 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
       reply,
       200,
       `<h1>Connect ${escapeHtml(client.name)}?</h1>
-<p>It will be able to read your journal: entries, tags, mood, sleep and the other daily values. It cannot change anything.</p>
+<p>It will be able to read your journal (entries, tags, mood, sleep and the other daily values) and add new entries. It cannot edit or delete anything.</p>
 <p>You will be sent back to <code>${escapeHtml(returnHost)}</code>.</p>
 <form method="post" action="/oauth/authorize">${hidden}
 <div class="row"><button name="decision" value="deny">Deny</button><button name="decision" value="allow" autofocus>Allow</button></div>
